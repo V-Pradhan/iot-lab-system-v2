@@ -7,8 +7,8 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..logic import audit
-from ..models import Student
-from ..security import STAFF, get_lab, require_roles
+from ..models import Student, Issue, RfidScan, IssueCode, RegistrationRequest
+from ..security import STAFF, ADMIN, get_lab, require_roles
 
 router = APIRouter(prefix="/api")
 EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
@@ -105,3 +105,46 @@ def update_student(sid: int, data: StudentPatch, db: Session = Depends(get_db), 
     audit(db, user, "update_student", f"{s.name} ({s.university_uid})")
     db.commit()
     return student_dict(s)
+
+
+
+@router.delete("/students/{sid}")
+def delete_student(sid: int, db: Session = Depends(get_db),
+                   user=Depends(require_roles(*ADMIN))):
+    s = db.get(Student, sid)
+    if not s:
+        raise HTTPException(404, "Student not found")
+
+    dependencies = []
+    checks = [
+        (Issue, Issue.student_id, "equipment issue history"),
+        (RfidScan, RfidScan.student_id, "RFID scan history"),
+        (IssueCode, IssueCode.student_id, "issue-code history"),
+        (RegistrationRequest, RegistrationRequest.student_id, "registration history"),
+    ]
+
+    for model, column, label in checks:
+        if db.query(model.id).filter(column == sid).first():
+            dependencies.append(label)
+
+    # Also preserve registration records linked by university UID,
+    # even if their student_id was not populated.
+    if db.query(RegistrationRequest.id).filter(
+        RegistrationRequest.university_uid == s.university_uid
+    ).first():
+        if "registration history" not in dependencies:
+            dependencies.append("registration history")
+
+    if dependencies:
+        raise HTTPException(
+            409,
+            "Cannot permanently delete this student because they have "
+            + ", ".join(dependencies)
+            + ". Deactivate the student instead to preserve history."
+        )
+
+    detail = f"{s.name} ({s.university_uid})"
+    audit(db, user, "delete_student", detail)
+    db.delete(s)
+    db.commit()
+    return {"ok": True, "message": "Student permanently deleted"}

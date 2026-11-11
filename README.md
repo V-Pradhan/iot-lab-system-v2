@@ -68,7 +68,13 @@ Render's free service sleeps after about 15 minutes without visitors. The reader
 
 ## 8. QR registration
 **Labs and readers > Registration QR** shows the QR code and link for a lab. Print it (Print button) and put it on the lab door or counter. A student scans it with the phone camera, fills the form and submits. Staff open **Registrations** (a red number in the menu shows how many are waiting), check the details, press **Start scan**, let the student tap the ID card, and press **Approve and register**. They can also send it back with a note or reject it; the student is told by e-mail each time.
-Protection: no login is needed to submit, so the form allows only 5 attempts per address per 10 minutes, has a hidden trap field for bots, requires consent, and nothing becomes a student until staff approve.
+Protection: no login is needed to submit, so the form allows 60 submissions per address per 10 minutes (a whole class can share one college Wi-Fi address; change with `REG_RATE_PER_IP` and `REG_RATE_GLOBAL`), requires consent, and nothing becomes a student until staff approve. A hidden field is used as a bot trap: if it is filled, the request is still kept and shows a red warning line for the staff.
+
+**If a student says he registered but is not in the list:**
+1. Ask for the **registration number** shown on his phone after submitting; it appears as `#number` next to his name on the Registrations page (use the **All** tab).
+2. The list shows only the laboratory selected in the left menu. A notice tells you when requests are waiting in your other laboratories.
+3. If the university ID belongs to an existing student without an RFID card, staff can approve the request to link the new card to that student. If the student already has a card assigned, staff must review the existing record. A duplicate pending request is refused.
+4. The first submission after the free server slept can take up to a minute; the form says so. The student must wait for the "Thank you" screen.
 
 ## 9. Adding a second laboratory
 1. **Labs and readers > Add laboratory** (name and short code).

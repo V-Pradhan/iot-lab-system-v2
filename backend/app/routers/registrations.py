@@ -14,7 +14,7 @@ from .. import config, state
 from ..db import get_db
 from ..logic import audit, email_in_background
 from ..models import Lab, RegistrationRequest, Student, now
-from ..security import STAFF, can_access_lab, get_lab, require_roles
+from ..security import STAFF, accessible_labs, can_access_lab, get_lab, require_roles
 
 router = APIRouter(prefix="/api")
 EMAIL = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
@@ -31,7 +31,7 @@ def _limit(key: str, max_n: int, window: int) -> None:
     t = time.time()
     hits = [x for x in state.rate.get(key, []) if t - x < window]
     if len(hits) >= max_n:
-        raise HTTPException(429, "Too many attempts. Please try again later.")
+        raise HTTPException(429, "Many registrations are being sent from this network right now. Please wait a few minutes and submit again.")
     hits.append(t)
     state.rate[key] = hits
 
@@ -68,31 +68,30 @@ class RegisterIn(BaseModel):
 
 @router.post("/public/register", status_code=201)
 def public_register(data: RegisterIn, request: Request, db: Session = Depends(get_db)):
-    _limit("reg-ip:" + _client_ip(request), 5, 600)
-    _limit("reg-all", 200, 3600)
-    if data.website:                       # a bot filled the hidden field: pretend it worked
-        return {"ok": True, "message": "Your registration was received."}
+    _limit("reg-ip:" + _client_ip(request), config.REG_RATE_PER_IP, 600)
+    _limit("reg-all", config.REG_RATE_GLOBAL, 3600)
     if not data.consent:
         raise HTTPException(400, "Please tick the box to agree that your details may be stored")
     lab = db.query(Lab).filter(Lab.code == data.lab_code.upper(), Lab.is_active.is_(True)).first()
     if not lab:
         raise HTTPException(404, "This registration link is not valid")
     uid = data.university_uid.strip().upper()
-    if db.query(Student).filter(Student.university_uid == uid).first():
-        raise HTTPException(409, "This university ID is already registered. Please meet the lab staff if you need help.")
     if db.query(RegistrationRequest).filter(RegistrationRequest.university_uid == uid,
                                             RegistrationRequest.status == "PENDING").first():
         raise HTTPException(409, "Your registration was already submitted and is waiting for approval.")
+    # A filled hidden field can mean a bot, but a phone's auto-fill can also do it. Never lose a real student:
+    # keep the request and just put a warning on it for the staff to see.
+    flag = "Check: a hidden form field was filled in (possible automated entry)." if data.website else ""
     r = RegistrationRequest(lab_id=lab.id, name=data.name.strip(), university_uid=uid, course=data.course.strip(),
                             department=data.department.strip(), class_section=data.class_section.strip(),
-                            mobile=data.mobile, email=data.email.strip())
+                            mobile=data.mobile, email=data.email.strip(), note=flag)
     db.add(r)
     db.commit()
     email_in_background(f"reg_received_{r.id}", r.email, f"Registration received: {lab.name}",
                         f"Hello {r.name},\n\nWe received your registration for {lab.name}. A staff member will check "
                         f"your details and link your ID card when you visit the lab. You will get another e-mail "
                         f"when it is approved.\n{SIGN}")
-    return {"ok": True, "message": "Your registration was received. Please show your ID card to the lab staff."}
+    return {"ok": True, "id": r.id, "message": f"Your registration was received (number {r.id}). Please show your ID card to the lab staff."}
 
 
 # ----------------------------------------------------------------- staff
@@ -104,10 +103,13 @@ def _get_for_staff(db: Session, user, rid: int) -> RegistrationRequest:
 
 
 @router.get("/registrations/count")
-def registration_count(db: Session = Depends(get_db), lab: Lab = Depends(get_lab), _=Depends(require_roles(*STAFF))):
+def registration_count(db: Session = Depends(get_db), lab: Lab = Depends(get_lab), user=Depends(require_roles(*STAFF))):
     n = db.query(RegistrationRequest).filter(RegistrationRequest.lab_id == lab.id,
                                              RegistrationRequest.status == "PENDING").count()
-    return {"pending": n}
+    others = [l.id for l in accessible_labs(db, user) if l.id != lab.id]
+    other_n = db.query(RegistrationRequest).filter(RegistrationRequest.lab_id.in_(others),
+                                                   RegistrationRequest.status == "PENDING").count() if others else 0
+    return {"pending": n, "other_labs": other_n}
 
 
 @router.get("/registrations")
@@ -154,12 +156,25 @@ def approve(rid: int, data: ApproveIn, db: Session = Depends(get_db), user=Depen
     other = db.query(Student).filter(Student.rfid_uid == uid).first()
     if other:
         raise HTTPException(409, f"This card is already assigned to {other.name}")
-    if db.query(Student).filter(Student.university_uid == r.university_uid).first():
-        raise HTTPException(409, "A student with this university ID already exists")
-    s = Student(name=r.name, university_uid=r.university_uid, class_section=r.class_section, mobile=r.mobile,
-                email=r.email, course=r.course, department=r.department, registered_lab_id=r.lab_id, rfid_uid=uid)
-    db.add(s)
-    db.flush()
+    s = db.query(Student).filter(
+        Student.university_uid == r.university_uid
+    ).first()
+
+    if s:
+        if s.rfid_uid and s.rfid_uid != uid:
+            raise HTTPException(
+                409,
+                "This student already has a different ID card assigned. "
+                "Please review the student record before approving."
+            )
+        s.rfid_uid = uid
+    else:
+        s = Student(name=r.name, university_uid=r.university_uid, class_section=r.class_section,
+                    mobile=r.mobile, email=r.email, course=r.course, department=r.department,
+                    registered_lab_id=r.lab_id, rfid_uid=uid)
+        db.add(s)
+        db.flush()
+
     r.status, r.student_id = "APPROVED", s.id
     r.reviewed_by, r.reviewed_at = user.id, now()
     audit(db, user, "approve_registration", f"{r.name} ({r.university_uid})")

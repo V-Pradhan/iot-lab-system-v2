@@ -3,7 +3,7 @@ import { api } from '../api';
 import ScanPanel from '../components/ScanPanel';
 import { Badge, Empty, Field, Modal, fmtDateTime, useToast } from '../ui';
 
-const TABS = [['PENDING', 'Pending'], ['NEEDS_CORRECTION', 'Sent back'], ['APPROVED', 'Approved'], ['REJECTED', 'Rejected']];
+const TABS = [['PENDING', 'Pending'], ['NEEDS_CORRECTION', 'Sent back'], ['APPROVED', 'Approved'], ['REJECTED', 'Rejected'], ['ALL', 'All']];
 const KIND = { PENDING: 'amber', NEEDS_CORRECTION: 'blue', APPROVED: 'green', REJECTED: 'red' };
 
 export default function Registrations() {
@@ -11,9 +11,11 @@ export default function Registrations() {
   const [tab, setTab] = useState('PENDING');
   const [rows, setRows] = useState([]);
   const [open, setOpen] = useState(null);
+  const [others, setOthers] = useState(0);
 
   const load = useCallback(() => {
     api.get('/registrations?status=' + tab).then(setRows).catch((e) => toast(e.message, 'err'));
+    api.get('/registrations/count').then((c) => setOthers(c.other_labs || 0)).catch(() => {});
   }, [tab, toast]);
   useEffect(() => { load(); const t = setInterval(load, 15000); return () => clearInterval(t); }, [load]);
 
@@ -21,6 +23,7 @@ export default function Registrations() {
     <>
       <h1>Student registrations</h1>
       <p className="muted">Students fill the form on their phone after scanning the lab's QR code. Check the details, tap the student's ID card on the reader, then approve.</p>
+      {others > 0 && <p className="notice">{others} more registration{others === 1 ? ' is' : 's are'} waiting in your other laboratories. Switch laboratory in the menu on the left to see {others === 1 ? 'it' : 'them'}.</p>}
       <div className="tabs">
         {TABS.map(([k, label]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}</button>)}
       </div>
@@ -30,7 +33,7 @@ export default function Registrations() {
           <tbody>
             {rows.map((r) => (
               <tr key={r.id}>
-                <td>{r.name} <Badge kind={KIND[r.status]}>{r.status === 'NEEDS_CORRECTION' ? 'Sent back' : r.status.toLowerCase()}</Badge></td>
+                <td>{r.name} <span className="muted small">#{r.id}</span> <Badge kind={KIND[r.status]}>{r.status === 'NEEDS_CORRECTION' ? 'Sent back' : r.status.toLowerCase()}</Badge>{r.note && r.status === 'PENDING' && <><br /><span className="error small">{r.note}</span></>}</td>
                 <td>{r.university_uid}</td>
                 <td>{r.course} {r.department && `· ${r.department}`}<br /><span className="muted small">{r.class_section}</span></td>
                 <td>{r.mobile}<br /><span className="muted small">{r.email}</span></td>

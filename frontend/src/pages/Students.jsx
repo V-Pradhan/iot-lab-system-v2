@@ -11,7 +11,7 @@ export default function Students() {
   const toast = useToast();
   const [rows, setRows] = useState([]);
   const [q, setQ] = useState('');
-  const { lab } = useAuth();
+  const { lab, user } = useAuth();
   const [editing, setEditing] = useState(null); // null | 'new' | student
   const [showQr, setShowQr] = useState(false);
 
@@ -19,6 +19,22 @@ export default function Students() {
     api.get('/students?q=' + encodeURIComponent(q)).then(setRows).catch((e) => toast(e.message, 'err'));
   }, [q, toast]);
   useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [load]);
+
+  const removeStudent = async (s) => {
+    const confirmed = window.confirm(
+      `Permanently delete ${s.name} (${s.university_uid})?\\n\\n` +
+      'Deletion is allowed only when no transaction, scan, issue-code or registration history exists.'
+    );
+    if (!confirmed) return;
+
+    try {
+      const result = await api.del('/students/' + s.id);
+      toast(result.message || 'Student deleted');
+      load();
+    } catch (err) {
+      toast(err.message, 'err');
+    }
+  };
 
   return (
     <>
@@ -39,7 +55,14 @@ export default function Students() {
                 <td>{s.name} {!s.is_active && <Badge>Inactive</Badge>}</td>
                 <td>{s.university_uid}</td><td>{s.course ? `${s.course} · ` : ''}{s.class_section}</td><td>{s.mobile}</td><td>{s.email}</td>
                 <td>{s.rfid_uid ? <code>{s.rfid_uid}</code> : <Badge kind="amber">No card</Badge>}</td>
-                <td><button className="btn small ghost" onClick={() => setEditing(s)}>Edit</button></td>
+                <td>
+                  <div className="row-actions">
+                    <button className="btn small ghost" onClick={() => setEditing(s)}>Edit</button>
+                    {user?.role === 'admin' && (
+                      <button className="btn small ghost" onClick={() => removeStudent(s)}>Delete</button>
+                    )}
+                  </div>
+                </td>
               </tr>
             ))}
           </tbody>

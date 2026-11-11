@@ -49,3 +49,7 @@ GMAIL_SENDER = env("GMAIL_SENDER")                      # the Gmail address that
 # ----- laboratories -----
 DEFAULT_LAB_NAME = env("DEFAULT_LAB_NAME", "Electronics Laboratory")
 DEFAULT_LAB_CODE = env("DEFAULT_LAB_CODE", "ELEC").upper()
+
+# ----- public registration form limits (a whole class may share one college Wi-Fi address) -----
+REG_RATE_PER_IP = int(env("REG_RATE_PER_IP", "60"))      # submissions per address per 10 minutes
+REG_RATE_GLOBAL = int(env("REG_RATE_GLOBAL", "600"))     # submissions from everyone per hour
